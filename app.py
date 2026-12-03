@@ -122,6 +122,20 @@ class ShipBody(BaseModel):
     consignee: str
 
 
+class ShipRollbackIntentBody(BaseModel):
+    ship_id: int
+    reason: str = ""
+
+
+class ShipRollbackConfirmBody(BaseModel):
+    shadow_id: int
+
+
+class ShipRollbackRejectBody(BaseModel):
+    shadow_id: int
+    reason: str = ""
+
+
 class RefractConnectBody(BaseModel):
     cable_id: str
 
@@ -348,6 +362,51 @@ def ship_dispatch(body: ShipBody, ticket: SessionTicket = Depends(require_writer
     return {"item": row}
 
 
+@app.get("/api/ship/rollback/list")
+def ship_rollback_list(_: SessionTicket = Depends(require_reader)):
+    return {"items": ship_flow.list_shadows()}
+
+
+@app.post("/api/ship/rollback/intent")
+def ship_rollback_intent(
+    body: ShipRollbackIntentBody,
+    ticket: SessionTicket = Depends(require_writer),
+):
+    try:
+        row = ship_flow.request_rollback_shadow(ticket.operator, body.ship_id, body.reason)
+    except PolicyViolation as e:
+        raise policy_to_http(e) from e
+    return {"item": row}
+
+
+@app.post("/api/ship/rollback/confirm")
+def ship_rollback_confirm(
+    body: ShipRollbackConfirmBody,
+    ticket: SessionTicket = Depends(require_writer),
+    x_saltbrine_cosign: Optional[str] = Header(default=None),
+):
+    # 双签头既接受另一名专员的会话票据，也接受其用户名
+    cosign_ticket = identity.resolve_token(x_saltbrine_cosign)
+    cosign = cosign_ticket.operator if cosign_ticket else (x_saltbrine_cosign or "")
+    try:
+        row = ship_flow.confirm_rollback(ticket.operator, cosign, body.shadow_id)
+    except PolicyViolation as e:
+        raise policy_to_http(e) from e
+    return {"item": row}
+
+
+@app.post("/api/ship/rollback/reject")
+def ship_rollback_reject(
+    body: ShipRollbackRejectBody,
+    ticket: SessionTicket = Depends(require_writer),
+):
+    try:
+        row = ship_flow.reject_rollback(ticket.operator, body.shadow_id, body.reason)
+    except PolicyViolation as e:
+        raise policy_to_http(e) from e
+    return {"item": row}
+
+
 @app.get("/api/stubs/refract/status")
 def refract_status(_: SessionTicket = Depends(require_reader)):
     return get_refract_stub().status()
@@ -411,6 +470,14 @@ def chronicle_mound(mound_id: int, _: SessionTicket = Depends(require_reader)):
     row = chronicle.describe_mound(mound_id)
     if not row:
         raise HTTPException(status_code=404, detail="堆坨不存在")
+    return {"item": row}
+
+
+@app.get("/api/chronicle/ship_rollback/{ship_id}")
+def chronicle_ship_rollback(ship_id: int, _: SessionTicket = Depends(require_reader)):
+    row = chronicle.describe_ship_rollback(ship_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="无回滚编年")
     return {"item": row}
 
 

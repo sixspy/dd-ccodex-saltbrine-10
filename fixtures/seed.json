@@ -11,6 +11,12 @@
       "password_hash": "sha256:5fb7369dada62ded7dab77972a57cf852f6b8514c63b1bc9e325d4474df5a9d3",
       "role": "viewer",
       "display_name": "值班观摩·陆望"
+    },
+    {
+      "username": "keeper",
+      "password_hash": "sha256:5fb7369dada62ded7dab77972a57cf852f6b8514c63b1bc9e325d4474df5a9d3",
+      "role": "writer",
+      "display_name": "质检专员·周岚"
     }
   ],
   "tide_ledgers": [

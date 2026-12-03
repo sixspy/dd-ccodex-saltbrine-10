@@ -79,3 +79,48 @@ class ChronicleService(StoreBindingMixin):
         )
         mound["shipments"] = ships
         return mound
+
+    def describe_ship_rollback(self, ship_id: int) -> Optional[Dict[str, Any]]:
+        """发运回滚编年：整链影像 + 影子匣 + 审计轨迹，缺影像即视为编年断链。"""
+        snapshots = self.store.fetch_all(
+            """
+            SELECT id, image_json, image_digest, captured_by, captured_at
+            FROM sb_ship_chain_snapshot WHERE ship_id=? ORDER BY id
+            """,
+            (ship_id,),
+        )
+        shadows = self.store.fetch_all(
+            """
+            SELECT id, shadow_code, ship_id, reason, status, requested_by,
+                   requested_at, snapshot_id, confirmed_by, confirmed_at
+            FROM sb_ship_void_shadow WHERE ship_id=? ORDER BY id
+            """,
+            (ship_id,),
+        )
+        audits = self.store.fetch_all(
+            """
+            SELECT id, action, entity_id, actor, detail_json, logged_at
+            FROM sb_audit_trail
+            WHERE entity='ship_void_shadow'
+            ORDER BY id DESC LIMIT 40
+            """
+        )
+        for row in audits:
+            try:
+                row["detail"] = json.loads(row.pop("detail_json", "{}"))
+            except json.JSONDecodeError:
+                row["detail"] = {}
+        if not snapshots and not shadows and not audits:
+            return None
+        for row in snapshots:
+            try:
+                row["image"] = json.loads(row["image_json"])
+            except (TypeError, json.JSONDecodeError):
+                row["image"] = {}
+        return {
+            "ship_id": ship_id,
+            "snapshots": snapshots,
+            "shadows": shadows,
+            "audits": audits,
+            "image_intact": all(s["image_digest"] for s in snapshots),
+        }

@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 _THREAD_LOCAL = threading.local()
 
 DEFAULT_DB_ENV = "SALTBRINE_DB"
@@ -196,6 +196,46 @@ class SaltbrineStore:
                     detail_json TEXT NOT NULL,
                     logged_at TEXT NOT NULL
                 );
+                """
+            )
+        if from_ver < 4:
+            ship_cols = [r[1] for r in conn.execute("PRAGMA table_info(sb_shipment)").fetchall()]
+            if "voided" not in ship_cols:
+                conn.execute(
+                    "ALTER TABLE sb_shipment ADD COLUMN voided INTEGER NOT NULL DEFAULT 0"
+                )
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS sb_ship_chain_snapshot (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ship_id INTEGER NOT NULL,
+                    image_json TEXT NOT NULL,
+                    image_digest TEXT NOT NULL,
+                    captured_by TEXT NOT NULL,
+                    captured_at TEXT NOT NULL,
+                    FOREIGN KEY(ship_id) REFERENCES sb_shipment(id)
+                );
+                CREATE TABLE IF NOT EXISTS sb_ship_void_shadow (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    shadow_code TEXT NOT NULL UNIQUE,
+                    ship_id INTEGER NOT NULL,
+                    mound_id INTEGER NOT NULL,
+                    ship_ton REAL NOT NULL,
+                    reason TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK(status IN ('pending','confirmed','rejected')),
+                    requested_by TEXT NOT NULL,
+                    requested_at TEXT NOT NULL,
+                    snapshot_id INTEGER,
+                    confirmed_by TEXT,
+                    confirmed_at TEXT,
+                    FOREIGN KEY(ship_id) REFERENCES sb_shipment(id),
+                    FOREIGN KEY(snapshot_id) REFERENCES sb_ship_chain_snapshot(id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_shadow_ship ON sb_ship_void_shadow(ship_id);
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_shadow_one_pending
+                    ON sb_ship_void_shadow(ship_id) WHERE status='pending';
+                CREATE INDEX IF NOT EXISTS idx_snapshot_ship ON sb_ship_chain_snapshot(ship_id);
                 """
             )
         conn.execute(
@@ -400,8 +440,8 @@ class SaltbrineStore:
                 """
                 INSERT INTO sb_shipment(
                     ship_code, mound_id, grade_cert_id, ship_ton, consignee,
-                    shipped_at, dispatcher
-                ) VALUES (?,?,?,?,?,?,?)
+                    shipped_at, dispatcher, voided
+                ) VALUES (?,?,?,?,?,?,?,?)
                 """,
                 (
                     row["ship_code"],
@@ -411,6 +451,7 @@ class SaltbrineStore:
                     row["consignee"],
                     row["shipped_at"],
                     row["dispatcher"],
+                    1 if row.get("voided") else 0,
                 ),
             )
             n += 1

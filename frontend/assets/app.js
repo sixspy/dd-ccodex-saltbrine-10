@@ -416,13 +416,111 @@
       { key: "ship_ton", format: formatTon },
       { key: "consignee" },
       { key: "shipped_at" },
+      {
+        key: "voided",
+        format: function (v) {
+          return v ? "已作废" : "生效";
+        },
+      },
     ]);
-    const form = document.getElementById("sb-ship-form");
+    const shadows = await api("/api/ship/rollback/list");
+    const shadowTb = document.getElementById("sb-shadow-tbody");
     const user = getUser();
+    if (shadowTb) {
+      if (!shadows.items || !shadows.items.length) {
+        shadowTb.innerHTML = '<tr><td colspan="7">暂无影子作废匣</td></tr>';
+      } else {
+        const statusLabel = {
+          pending: "待双签",
+          confirmed: "已作废",
+          rejected: "已驳回",
+        };
+        shadowTb.innerHTML = shadows.items
+          .map(function (row) {
+            const actions =
+              row.status === "pending" && user.role === "writer"
+                ? '<button type="button" class="sb-btn" data-shadow-id="' +
+                  row.id +
+                  '">双签升正</button>'
+                : "—";
+            return (
+              "<tr><td>" +
+              row.shadow_code +
+              "</td><td>" +
+              row.ship_code +
+              "</td><td>" +
+              row.mound_code +
+              "</td><td>" +
+              formatTon(row.ship_ton) +
+              "</td><td>" +
+              (row.reason || "—") +
+              "</td><td>" +
+              (statusLabel[row.status] || row.status) +
+              "</td><td>" +
+              actions +
+              "</td></tr>"
+            );
+          })
+          .join("");
+      }
+      const cosignInput = document.querySelector('#sb-rollback-form input[name="cosign"]');
+      shadowTb.querySelectorAll("[data-shadow-id]").forEach(function (btn) {
+        btn.addEventListener("click", async function () {
+          const shadowId = parseInt(btn.getAttribute("data-shadow-id"), 10);
+          const cosign = cosignInput ? cosignInput.value.trim() : "";
+          if (!cosign) {
+            showAlert("sb-ship-alert", "升正须填写另一名写权限专员的双签账号", true);
+            return;
+          }
+          try {
+            const res = await api("/api/ship/rollback/confirm", {
+              method: "POST",
+              body: { shadow_id: shadowId },
+              headers: { "X-Saltbrine-Cosign": cosign },
+            });
+            showAlert(
+              "sb-ship-alert",
+              "双签确认完成：" + res.item.shadow_code + " 已整笔作废并回补余盐",
+              false
+            );
+            pageShip();
+          } catch (err) {
+            showAlert("sb-ship-alert", err.message, true);
+          }
+        });
+      });
+    }
+    const form = document.getElementById("sb-rollback-form");
     if (form && user.role === "writer") {
       form.addEventListener("submit", async function (ev) {
         ev.preventDefault();
         const fd = new FormData(form);
+        try {
+          const res = await api("/api/ship/rollback/intent", {
+            method: "POST",
+            body: {
+              ship_id: parseInt(fd.get("ship_id"), 10),
+              reason: fd.get("reason") || "",
+            },
+          });
+          showAlert(
+            "sb-ship-alert",
+            "半删意图已入影子作废匣 " +
+              res.item.shadow_code +
+              "，正式发运栏未改动，待双签确认",
+            false
+          );
+          pageShip();
+        } catch (err) {
+          showAlert("sb-ship-alert", err.message, true);
+        }
+      });
+    }
+    const dispatchForm = document.getElementById("sb-ship-form");
+    if (dispatchForm && user.role === "writer") {
+      dispatchForm.addEventListener("submit", async function (ev) {
+        ev.preventDefault();
+        const fd = new FormData(dispatchForm);
         try {
           await api("/api/ship/dispatch", {
             method: "POST",
